@@ -1,0 +1,57 @@
+{
+  "name": "@specwatcher/node",
+  "version": "0.3.0",
+  "description": "Checks your API traffic against its OpenAPI spec. Sends value-free shapes, never payloads. Express, Fastify, Hono and Cloudflare Workers.",
+  "license": "MIT",
+  "homepage": "https://specwatcher.com/docs/",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/xalgord/specwatcher-node.git"
+  },
+  "bugs": {
+    "url": "https://github.com/xalgord/specwatcher-node/issues",
+    "email": "hello@specwatcher.com"
+  },
+  "author": "SpecWatcher <hello@specwatcher.com>",
+  "type": "module",
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.mjs",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.mjs",
+      "require": "./dist/index.cjs"
+    }
+  },
+  "files": [
+    "dist/index.mjs",
+    "dist/index.cjs",
+    "dist/*.d.ts",
+    "dist/core/*.d.ts",
+    "LICENSE",
+    "README.md",
+    "CHANGELOG.md"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "sideEffects": false,
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "bench": "node bench/run.mjs"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.0",
+    "@types/node": "^22.0.0",
+    "autocannon": "^8.0.0",
+    "esbuild": "^0.28.2",
+    "express": "^5.1.0",
+    "fastify": "^5.0.0",
+    "hono": "^4.6.0",
+    "typescript": "^5.9.0",
+    "vitest": "^5.1.0"
+  }
+}
