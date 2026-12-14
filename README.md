@@ -35,9 +35,10 @@ Everything the SDK sends goes to one place: a `POST` to `<endpoint>/v1/ingest`, 
 - **For each request:** the method, the route template (`/orders/{id}`, taken from your framework), the status code, the request and response media types (`application/json`), the names of query parameters, a count, and first-seen and last-seen times to the second.
 - **For sampled JSON bodies:** a *shape*, built in [`src/core/shape.ts`](src/core/shape.ts). A shape records field names, JSON types (string, integer, number, boolean, null, array, object), and a format hint for strings that look like a UUID, date, date-time, email, URI or IPv4 address. It doesn't include the values themselves.
 
-It **never** sends header values, cookies, query parameter values, path parameter values or body values. Two narrow exceptions:
+It **never** sends header values, cookies, query parameter values, path parameter values or body values. Narrow exceptions:
 
 - **`keepValuesFor`:** string values are kept only for the JSON paths you list there, such as `["$.status"]`, so new enum values can be detected. It's empty by default.
+- **`clientId`:** if you pass it, the caller's id (an API key id or tenant you choose) is sent as a 64-bit hash keyed with your ingest key, never the id itself, so findings can show how many clients are affected. Off by default.
 - **Requests that no route matches,** such as a 404: the path is cleaned up in [`src/core/path.ts`](src/core/path.ts). Numbers, UUIDs, dates, long hex strings, emails, tokens and prefixed IDs like `ord_9F3kLm2` become placeholders. Plain words like `/blog/how-to-fix-drift` stay as they are.
 
 [`test/privacy.test.ts`](test/privacy.test.ts) puts distinctive secret values in headers, cookies, query strings, paths, request bodies and nested response fields. It captures every byte the SDK sends and checks that none of those values appear.
@@ -74,6 +75,7 @@ That's about **6 µs of CPU per request**. On a route that spends even 5 ms on a
 | `captureRequestBodies` | `true` | Also shape JSON request bodies |
 | `keepValuesFor` | `[]` | JSON paths whose string values may be kept |
 | `ignore` | `[]` | Routes to skip, as strings or regular expressions |
+| `clientId` | none | `(req) => id`: who is calling, sent only as a keyed hash; findings then count affected clients |
 | `enabled` | on when a key is set | Turn the SDK off without removing it |
 
 ## Development

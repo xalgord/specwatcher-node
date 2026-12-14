@@ -84,6 +84,7 @@ export function expressMiddleware(client: DriftClient) {
           capture && client.captureRequestBodies && isJsonMediaType(reqCt) && req.body !== undefined && typeof req.body === 'object' ? req.body : NOT_CAPTURED;
         const rawUrl: string = req.originalUrl ?? req.url ?? '/';
         client.record({
+          client: client.identify(req),
           method: req.method,
           route,
           path: rawUrl,
@@ -127,6 +128,7 @@ export function fastifyPlugin(client: DriftClient) {
           const reqBody =
             request.dvCapture && client.captureRequestBodies && isJsonMediaType(reqCt) && request.body && typeof request.body === 'object' ? request.body : NOT_CAPTURED;
           client.record({
+            client: client.identify(request),
             method: request.method,
             route: template ? frameworkRouteToOpenApi(template) : undefined,
             path: request.url,
@@ -178,6 +180,7 @@ export function honoMiddleware(client: DriftClient) {
       const matched: Array<{ path: string; method: string }> = Array.isArray(c.req.matchedRoutes) ? c.req.matchedRoutes : [];
       const endpoint = [...matched].reverse().find((r) => r.method !== 'ALL') ?? [...matched].reverse().find((r) => r.path !== '*' && r.path !== '/*');
       const route = endpoint && endpoint.path !== '*' && endpoint.path !== '/*' ? frameworkRouteToOpenApi(endpoint.path) : undefined;
+      const caller = client.identify(c);
       const declared = Number(res.headers.get('content-length') ?? '0');
       const resClone =
         capture && isJsonMediaType(resCt) && !res.headers.get('content-encoding') && res.body && (!declared || declared <= client.maxBodyBytes) ? res.clone() : null;
@@ -193,6 +196,7 @@ export function honoMiddleware(client: DriftClient) {
           if (text && text.length <= client.maxBodyBytes) reqBody = safeParse(text);
         }
         client.record({
+          client: caller,
           method: c.req.method,
           route,
           path: url.pathname,
@@ -260,6 +264,7 @@ export function wrapFetch<E = unknown, C = unknown>(
       return handler(req, env, ctx);
     }
     const res = await handler(req, env, ctx);
+    const caller = dv.identify(req);
     try {
       const resCt = res.headers.get('content-type') ?? '';
       const declared = Number(res.headers.get('content-length') ?? '0');
@@ -277,6 +282,7 @@ export function wrapFetch<E = unknown, C = unknown>(
           if (text && text.length <= dv.maxBodyBytes) reqBody = safeParse(text);
         }
         dv.record({
+          client: caller,
           method: req.method,
           path: url.pathname,
           status: res.status,

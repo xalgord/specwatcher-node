@@ -1,5 +1,6 @@
 import {
   baseMediaType,
+  clientHash,
   extractShape,
   frameworkRouteToOpenApi,
   LIMITS,
@@ -13,7 +14,7 @@ import {
   type Shape,
 } from './core/index';
 
-export const SDK_VERSION = '0.3.0';
+export const SDK_VERSION = '0.4.0';
 
 /** Replaced at package build time with the hosted API URL. */
 declare const __DV_DEFAULT_ENDPOINT__: string | undefined;
@@ -54,6 +55,14 @@ export interface DriftOptions {
   debug?: boolean;
   /** Custom fetch (tests, proxies). */
   fetch?: typeof fetch;
+  /** Name sent with each batch instead of "node/<version>" (the SpecWatcher proxy uses this). */
+  sdkName?: string;
+  /**
+   * Who is calling, so findings show how many of your API's clients are affected: return an API key id, tenant
+   * or OAuth client id from the framework's request (Express req, Fastify request, Hono context, fetch Request).
+   * Only a hash keyed with your ingest key is sent, never the id itself.
+   */
+  clientId?: (req: any) => string | number | null | undefined;
 }
 
 export interface RecordInput {
@@ -71,6 +80,8 @@ export interface RecordInput {
   resBody?: unknown;
   /** Query parameter names (values are never needed). */
   query?: string[];
+  /** The caller's id from options.clientId; hashed before it is stored or sent. */
+  client?: string;
 }
 
 /** Sentinel meaning "body not captured". */
@@ -103,6 +114,9 @@ export class DriftClient {
   private readonly onError?: (e: unknown) => void;
   private readonly debug: boolean;
   private readonly fetchImpl: typeof fetch;
+  private readonly sdkName: string;
+  private readonly clientIdFn?: (req: any) => string | number | null | undefined;
+  private clientHashes = new Map<string, string>();
 
   private agg = new Map<string, Observation>();
   private pendingShapes = new Map<string, Shape>();
@@ -132,6 +146,8 @@ export class DriftClient {
     this.onError = options.onError;
     this.debug = options.debug ?? false;
     this.fetchImpl = options.fetch ?? globalThis.fetch.bind(globalThis);
+    this.sdkName = options.sdkName ?? `node/${SDK_VERSION}`;
+    this.clientIdFn = options.clientId;
     this.enabled = (options.enabled ?? true) && !!this.apiKey && !!this.endpoint;
     if (!this.enabled && options.enabled !== false) this.log('disabled: set apiKey (or SPECWATCHER_INGEST_KEY) and endpoint');
 
@@ -175,6 +191,28 @@ export class DriftClient {
     return true;
   }
 
+  /** The caller's id for this request, from options.clientId. Never throws. */
+  identify(req: unknown): string | undefined {
+    if (!this.clientIdFn || !this.enabled) return undefined;
+    try {
+      const v = this.clientIdFn(req);
+      return v === null || v === undefined || v === '' ? undefined : String(v).slice(0, 256);
+    } catch (e) {
+      this.reportError(e);
+      return undefined;
+    }
+  }
+
+  private hashClient(id: string): string {
+    let h = this.clientHashes.get(id);
+    if (!h) {
+      h = clientHash(this.apiKey, id);
+      if (this.clientHashes.size >= 2000) this.clientHashes.clear();
+      this.clientHashes.set(id, h);
+    }
+    return h;
+  }
+
   /** Record one finished request. Never throws. */
   record(input: RecordInput): void {
     if (!this.enabled) return;
@@ -201,11 +239,17 @@ export class DriftClient {
         first_seen: now,
         last_seen: now,
       };
+      const clientHashValue = input.client ? this.hashClient(input.client) : undefined;
+      if (clientHashValue) obs.clients = [clientHashValue];
       const key = observationKey(obs);
       const existing = this.agg.get(key);
       if (existing) {
         existing.count++;
         existing.last_seen = now;
+        if (clientHashValue) {
+          const list = (existing.clients ??= []);
+          if (list.length < LIMITS.maxClientsPerObservation && !list.includes(clientHashValue)) list.push(clientHashValue);
+        }
       } else if (this.agg.size < MAX_AGG_KEYS) {
         this.agg.set(key, obs);
       } else {
@@ -281,7 +325,7 @@ export class DriftClient {
         }
       }
     }
-    const batch: IngestBatch = { v: PROTOCOL_VERSION, sdk: `node/${SDK_VERSION}`, env: this.env, sent_at: new Date().toISOString(), observations, shapes };
+    const batch: IngestBatch = { v: PROTOCOL_VERSION, sdk: this.sdkName, env: this.env, sent_at: new Date().toISOString(), observations, shapes };
     try {
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 10_000);
@@ -315,6 +359,10 @@ export class DriftClient {
         if (cur) {
           cur.count += o.count;
           if (o.first_seen < cur.first_seen) cur.first_seen = o.first_seen;
+          for (const c of o.clients ?? []) {
+            const list = (cur.clients ??= []);
+            if (list.length < LIMITS.maxClientsPerObservation && !list.includes(c)) list.push(c);
+          }
         } else if (this.agg.size < MAX_AGG_KEYS) this.agg.set(k, o);
         else this.dropped += o.count;
       }

@@ -1,6 +1,6 @@
 {
   "name": "@specwatcher/node",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Checks your API traffic against its OpenAPI spec. Sends value-free shapes, never payloads. Express, Fastify, Hono and Cloudflare Workers.",
   "license": "MIT",
   "homepage": "https://specwatcher.com/docs/",

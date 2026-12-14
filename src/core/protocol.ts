@@ -1,4 +1,4 @@
-import type { Shape } from './shape';
+import { hash64, type Shape } from './shape';
 
 /** Wire protocol between SDKs / CLI and the hosted ingest API (version 1). */
 
@@ -11,6 +11,8 @@ export const LIMITS = {
   maxShapeBytes: 64_000,
   maxRouteLength: 512,
   maxQueryKeys: 64,
+  /** Distinct hashed client IDs per observation. */
+  maxClientsPerObservation: 20,
 } as const;
 
 export interface Observation {
@@ -26,6 +28,11 @@ export interface Observation {
   res_shape?: string | null;
   /** Sorted, distinct query parameter names (never values). */
   query?: string[];
+  /**
+   * Hashed IDs of the clients that made these requests (an API key id, tenant or OAuth client, as the app chose),
+   * each hash64(ingestKey + "\u0000" + id). Only present when the app tells the SDK who is calling.
+   */
+  clients?: string[];
   count: number;
   first_seen: string;
   last_seen: string;
@@ -75,4 +82,9 @@ export function observationKey(o: Pick<Observation, 'method' | 'route' | 'status
     o.res_shape ?? '',
     (o.query ?? []).join(','),
   ].join('|');
+}
+
+/** The hash an SDK sends for a client ID: keyed with the ingest key, so the server can't reverse it. */
+export function clientHash(ingestKey: string, clientId: string): string {
+  return hash64(`${ingestKey}\u0000${clientId}`);
 }

@@ -3,6 +3,7 @@ import express from 'express';
 import Fastify from 'fastify';
 import { Hono } from 'hono';
 import type { AddressInfo } from 'node:net';
+import { clientHash } from '../src/core/index';
 import { DriftClient, drift, wrapFetch, type DriftOptions } from '../src/index';
 
 const SECRET_EMAIL = 'jane.secret@example.com';
@@ -126,6 +127,61 @@ describe('Hono', () => {
     expect(o).toMatchObject({ method: 'GET', route: '/items/{sku}', status: 200 });
     expect(batches[0].raw).not.toContain(SECRET_EMAIL);
     expect(Object.values(batches[0].body.shapes)[0]).toMatchObject({ t: 'obj', p: { owner: { t: 'str', f: 'email' } } });
+  });
+});
+
+describe('affected clients', () => {
+  it('sends a keyed hash of the caller id, never the id, for Express, Hono and fetch handlers', async () => {
+    const { batches, fetchImpl } = capturingFetch();
+    const dv = drift(opts(fetchImpl, { clientId: (req: any) => req.headers['x-tenant'] }));
+    const app = express();
+    app.use(dv.express());
+    app.get('/orders/:id', (_req, res) => res.json({ id: 1 }));
+    const server = app.listen(0);
+    servers.push(server);
+    const port = (server.address() as AddressInfo).port;
+    for (const tenant of ['acme-corp', 'globex', 'acme-corp', 'initech']) await fetch(`http://127.0.0.1:${port}/orders/1`, { headers: { 'x-tenant': tenant } });
+    await fetch(`http://127.0.0.1:${port}/orders/2`); // no caller id: counted, no client
+    await new Promise((r) => setTimeout(r, 20));
+    await dv.flush();
+    const o = batches[0].body.observations.find((x: any) => x.route === '/orders/{id}');
+    expect(o.count).toBe(5);
+    expect(o.clients.sort()).toEqual(['acme-corp', 'globex', 'initech'].map((t) => clientHash('dv_ingest_test', t)).sort());
+    for (const t of ['acme-corp', 'globex', 'initech']) expect(batches[0].raw).not.toContain(t);
+
+    const h = capturingFetch();
+    const dh = drift(opts(h.fetchImpl, { clientId: (c: any) => c.req.header('x-api-key') }));
+    const hono = new Hono();
+    hono.use('*', dh.hono());
+    hono.get('/ping', (c) => c.json({ ok: true }));
+    await hono.request('/ping', { headers: { 'x-api-key': 'key_123' } });
+    await new Promise((r) => setTimeout(r, 20));
+    await dh.flush();
+    expect(h.batches[0].body.observations[0].clients).toEqual([clientHash('dv_ingest_test', 'key_123')]);
+
+    const f = capturingFetch();
+    const handler = wrapFetch(async () => Response.json({ ok: true }), () => opts(f.fetchImpl, { clientId: (req: Request) => req.headers.get('x-client') }));
+    const waits: Promise<unknown>[] = [];
+    await handler(new Request('https://api.test/v1/x', { headers: { 'x-client': 'mobile-app' } }), {}, { waitUntil: (p: Promise<unknown>) => waits.push(p) });
+    await Promise.all(waits);
+    expect(f.batches[0].body.observations[0].clients).toEqual([clientHash('dv_ingest_test', 'mobile-app')]);
+  });
+
+  it('never lets a failing clientId break a request', async () => {
+    const { batches, fetchImpl } = capturingFetch();
+    const errors: unknown[] = [];
+    const dv = drift(opts(fetchImpl, { clientId: () => { throw new Error('boom'); }, onError: (e) => errors.push(e) }));
+    const app = express();
+    app.use(dv.express());
+    app.get('/x', (_req, res) => res.json({ ok: true }));
+    const server = app.listen(0);
+    servers.push(server);
+    const r = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/x`);
+    expect(r.status).toBe(200);
+    await new Promise((r) => setTimeout(r, 20));
+    await dv.flush();
+    expect(batches[0].body.observations[0].clients).toBeUndefined();
+    expect(errors).toHaveLength(1);
   });
 });
 
